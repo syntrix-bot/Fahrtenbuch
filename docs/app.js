@@ -1,5 +1,6 @@
 import { computeSplit, settle, splitMode, parseAmountCents, parseOdometer } from './split.js';
 import * as sync from './sync.js';
+import { APP_VERSION } from './version.js';
 
 // ---------- Daten ----------
 
@@ -488,7 +489,8 @@ function renderSettings() {
 
     <div class="section"><div class="card">
       <button class="btn danger" data-action="reset">Alle Daten löschen</button>
-    </div></div>`;
+    </div></div>
+    <div class="section-foot" style="text-align:center">Version ${APP_VERSION}</div>`;
 }
 
 // ---------- Sheets (Formulare) ----------
@@ -955,6 +957,32 @@ async function shareFile(filename, content, type) {
 
 startSync();
 render();
+
+// ---------- Updates ----------
+// iOS lässt Home-Bildschirm-Apps oft im Hintergrund weiterlaufen. Deshalb beim Start und
+// bei jeder Rückkehr in die App nachsehen, ob es eine neue Version gibt, und dann neu laden.
+
+async function checkForUpdate() {
+  if (!navigator.onLine) return;
+  try {
+    const { APP_VERSION: latest } = await import(`./version.js?check=${Date.now()}`);
+    if (!latest || latest === APP_VERSION) return;
+    let alreadyTried = false;
+    try { alreadyTried = sessionStorage.getItem('fahrtenbuch.reloadedFor') === latest; } catch {}
+    if (alreadyTried) return; // nicht in einer Schleife neu laden, falls noch Altes im Cache liegt
+    if (!sheet.hidden) return; // kein offenes Formular verwerfen – beim nächsten Mal
+    try { sessionStorage.setItem('fahrtenbuch.reloadedFor', latest); } catch {}
+    await navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+    location.reload();
+  } catch (err) {
+    console.warn('Update-Prüfung fehlgeschlagen', err);
+  }
+}
+
+checkForUpdate();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkForUpdate();
+});
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service Worker:', err));

@@ -86,3 +86,7 @@ Fahrtenbuch/
 - Widget bzw. Kurzbefehl, um eine Fahrt schnell einzutragen
 - Monats- oder Jahresabrechnung statt einer fortlaufenden Bilanz
 - Fotos von Tankbelegen
+
+## Hinweis für Änderungen an der Web-App
+
+Bei jeder Änderung in `docs/` die Versionsnummer in `docs/version.js` hochzählen. Die installierten Apps prüfen beim Öffnen diese Datei und laden sich automatisch neu, wenn sich die Nummer geändert hat. Die aktuelle Version steht in der App unten in den Einstellungen.
