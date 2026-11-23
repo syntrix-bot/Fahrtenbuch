@@ -1,7 +1,10 @@
 // Reine Rechenlogik für die Kostenaufteilung. Alle Beträge in Cent.
 //
-// Prinzip: Alle Kosten werden nach dem Anteil der gefahrenen Kilometer verteilt.
-// Wer mehr bezahlt hat, als sein km-Anteil ausmacht, bekommt Geld zurück.
+// Prinzip: Jede Ausgabe wird nach ihrer Aufteilungsart verteilt:
+//   'km'     – nach Anteil der gefahrenen Kilometer (Standard, auch für alte Einträge ohne Angabe)
+//   'equal'  – zu gleichen Teilen (bei zwei Personen 50/50)
+//   'person' – trägt eine Person allein (splitPersonId)
+// Wer mehr bezahlt hat, als sein Anteil ausmacht, bekommt Geld zurück.
 // Bereits geleistete Ausgleichszahlungen werden verrechnet.
 
 export function computeSplit(state) {
@@ -31,25 +34,44 @@ export function computeSplit(state) {
   }
 
   const totalKm = people.reduce((s, p) => s + km[p.id], 0);
-  const totalCost = people.reduce((s, p) => s + paid[p.id], 0);
+  // Ohne gefahrene km wird gleichmäßig aufgeteilt.
+  const kmShare = {};
+  for (const p of people) kmShare[p.id] = totalKm > 0 ? km[p.id] / totalKm : 1 / people.length;
+
+  const costShare = {};
+  for (const p of people) costShare[p.id] = 0;
+  for (const e of expenses) {
+    if (!(e.paidById in paid)) continue; // wie bei "paid": nur Kosten mit bekanntem Zahler
+    const split = splitMode(e);
+    if (split === 'person' && e.splitPersonId in costShare) {
+      costShare[e.splitPersonId] += e.amountCents;
+    } else if (split === 'equal') {
+      for (const p of people) costShare[p.id] += e.amountCents / people.length;
+    } else {
+      for (const p of people) costShare[p.id] += e.amountCents * kmShare[p.id];
+    }
+  }
 
   return people.map((p) => {
-    // Ohne gefahrene km wird gleichmäßig aufgeteilt.
-    const share = totalKm > 0 ? km[p.id] / totalKm : 1 / people.length;
-    const costShare = totalCost * share;
+    const share = kmShare[p.id];
     return {
       person: p,
       km: km[p.id],
       sharedKm: sharedKm[p.id],
       kmShare: share,
-      costShare,
+      costShare: costShare[p.id],
       paid: paid[p.id],
       sent: sent[p.id],
       received: received[p.id],
       // Positiv: bekommt Geld. Negativ: muss zahlen.
-      balance: paid[p.id] + sent[p.id] - received[p.id] - costShare,
+      balance: paid[p.id] + sent[p.id] - received[p.id] - costShare[p.id],
     };
   });
+}
+
+/** Aufteilungsart einer Ausgabe; alte Einträge ohne Angabe werden nach km verteilt. */
+export function splitMode(expense) {
+  return expense.split === 'equal' || expense.split === 'person' ? expense.split : 'km';
 }
 
 /** Möglichst wenige Überweisungen, um alle Salden auszugleichen. */

@@ -5,7 +5,7 @@ Eine App für zwei Personen, die sich ein Auto teilen. Ihr tragt eure Fahrten (p
 ## Funktionen
 
 - **Fahrten:** Fahrer (oder **Gemeinsam** – dann zählen die km für jeden zur Hälfte), Datum, Start- und End-Kilometerstand und eine Notiz. Der Start wird automatisch mit dem letzten Kilometerstand vorausgefüllt. Wenn zwischen zwei Fahrten Kilometer fehlen, weist die App darauf hin.
-- **Kosten:** Betrag, Kategorie (Tanken, Versicherung, Steuer, Werkstatt …) und wer bezahlt hat.
+- **Kosten:** Betrag, Kategorie (Tanken, Versicherung, Steuer, Werkstatt …), wer bezahlt hat und wie aufgeteilt wird: **nach km**, **50/50** oder **eine Person trägt allein**. Bei Versicherung und Kfz-Steuer schlägt die App 50/50 vor.
 - **Übersicht:** km pro Person, Kosten pro km, Kostenanteil, bereits bezahlte Beträge und der Saldo.
 - **Ausgleich:** Die App zeigt z. B. „Anna zahlt Ben 23,40 €“. Mit *Bezahlt* wird die Zahlung verbucht und der Saldo steht wieder auf 0.
 - **CSV-Export** (z. B. für Excel/Numbers) und Umbenennen der Personen.
@@ -13,7 +13,10 @@ Eine App für zwei Personen, die sich ein Auto teilen. Ihr tragt eure Fahrten (p
 ## So wird gerechnet
 
 ```
-Anteil einer Person  = Gesamtkosten × (eigene km / alle km)
+Anteil einer Person  = Summe ihrer Anteile an allen Ausgaben:
+                         „nach km“     → Betrag × (eigene km / alle km)
+                         „50/50“       → Betrag / 2
+                         „eine Person“ → ganzer Betrag bei dieser Person
 Saldo                = selbst bezahlt − Anteil + geleistete Ausgleichszahlungen − erhaltene
 ```
 

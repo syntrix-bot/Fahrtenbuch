@@ -1,4 +1,4 @@
-import { computeSplit, settle, parseAmountCents, parseOdometer } from './split.js';
+import { computeSplit, settle, splitMode, parseAmountCents, parseOdometer } from './split.js';
 import * as sync from './sync.js';
 
 // ---------- Daten ----------
@@ -15,6 +15,15 @@ const CATEGORIES = [
   ['parken', '🅿️', 'Parken & Maut'],
   ['sonstiges', '📦', 'Sonstiges'],
 ];
+// Vorschlag für die Aufteilung je Kategorie (im Formular änderbar).
+const CATEGORY_SPLIT = { versicherung: 'equal', steuer: 'equal' };
+const SPLITS = [['km', 'Nach km'], ['equal', '50/50'], ['person', 'Eine Person']];
+function splitLabel(e) {
+  const mode = splitMode(e);
+  if (mode === 'equal') return '50/50';
+  if (mode === 'person') return `trägt ${personById(e.splitPersonId)?.name ?? '–'}`;
+  return 'nach km';
+}
 const category = (id) => CATEGORIES.find((c) => c[0] === id) || CATEGORIES[CATEGORIES.length - 1];
 
 const emptyState = () => ({ version: 1, people: [], trips: [], expenses: [], payments: [] });
@@ -151,6 +160,10 @@ function today() {
 function fmtDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function fmtDay(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 function fmtMonth(key) {
   const [y, m] = key.split('-').map(Number);
@@ -368,7 +381,7 @@ function renderOverview() {
     <div class="section">
       <div class="section-head">Kosten</div>
       <div class="card">${costRows}</div>
-      <div class="section-foot">Alle Kosten werden nach dem Anteil der gefahrenen Kilometer aufgeteilt.</div>
+      <div class="section-foot">Kosten werden nach gefahrenen km verteilt – außer ihr habt bei einer Ausgabe „50/50“ oder „Eine Person“ gewählt.</div>
     </div>
 
     <div class="section">
@@ -390,7 +403,7 @@ function renderTrips() {
         <button class="row" data-action="edit-trip" data-id="${t.id}">
           <div class="grow">
             <div>${tripBadge(t)}</div>
-            <div class="sub">${fmtDate(t.date)} · ${t.start.toLocaleString('de-DE')} → ${t.end.toLocaleString('de-DE')}${t.note ? ' · ' + esc(t.note) : ''}</div>
+            <div class="sub">${fmtDay(t.date)} · ${t.start.toLocaleString('de-DE')} → ${t.end.toLocaleString('de-DE')}${t.note ? ' · ' + esc(t.note) : ''}</div>
           </div>
           <div class="value">${km(distance(t))}</div>
         </button>`).join('')}
@@ -415,7 +428,8 @@ function renderExpenses() {
           <span class="emoji">${icon}</span>
           <div class="grow">
             <div>${esc(e.note || label)}</div>
-            <div class="sub">${fmtDate(e.date)} · bezahlt von ${esc(payer ? payer.name : '–')}</div>
+            <div class="sub">${fmtDay(e.date)} · bezahlt von ${esc(payer ? payer.name : '–')}</div>
+            ${splitMode(e) !== 'km' ? `<div class="sub">Aufteilung: ${esc(splitLabel(e))}</div>` : ''}
           </div>
           <div class="value">${euro(e.amountCents)}</div>
         </button>`;
@@ -637,6 +651,8 @@ function openTripSheet(trip) {
 
 function openExpenseSheet(expense) {
   const amountValue = expense ? (expense.amountCents / 100).toFixed(2).replace('.', ',') : '';
+  const payerId = expense?.paidById ?? defaultPerson('fahrtenbuch.lastPayer');
+  const split = expense ? splitMode(expense) : (CATEGORY_SPLIT.tanken ?? 'km');
   openSheet(`
     ${sheetHead(expense ? 'Kosten bearbeiten' : 'Neue Kosten', 'expense-form')}
     <form id="expense-form" data-id="${expense?.id ?? ''}">
@@ -648,10 +664,6 @@ function openExpenseSheet(expense) {
         </div></div>
         <div id="e-hint" class="hint"></div>
       </div>
-      <div class="section">
-        <div class="section-head">Wer hat bezahlt?</div>
-        <div class="card">${personSegment('paidBy', expense?.paidById ?? defaultPerson('fahrtenbuch.lastPayer'))}</div>
-      </div>
       <div class="section"><div class="card">
         <div class="field"><label for="e-cat">Kategorie</label>
           <select id="e-cat" name="category">${CATEGORIES.map(([id, icon, label]) =>
@@ -660,11 +672,49 @@ function openExpenseSheet(expense) {
         <div class="field"><label for="e-date">Datum</label><input type="date" id="e-date" name="date" value="${expense?.date ?? today()}" required></div>
         <div class="field"><input class="left" name="note" placeholder="Notiz (optional)" value="${esc(expense?.note ?? '')}"></div>
       </div></div>
+      <div class="section">
+        <div class="section-head">Wer hat bezahlt?</div>
+        <div class="card">${personSegment('paidBy', payerId)}</div>
+      </div>
+      <div class="section">
+        <div class="section-head">Wie aufteilen?</div>
+        <div class="card">
+          <div class="seg">${SPLITS.map(([value, label]) => `
+            <label><input type="radio" name="split" value="${value}" ${value === split ? 'checked' : ''}><span>${label}</span></label>`).join('')}
+          </div>
+          <div id="e-split-person" ${split === 'person' ? '' : 'hidden'}>
+            <div class="seg-label">Wer trägt die Kosten?</div>
+            ${personSegment('splitPerson', expense?.splitPersonId ?? payerId)}
+          </div>
+        </div>
+        <div id="e-split-hint" class="section-foot"></div>
+      </div>
       ${expense ? '<button type="button" class="btn danger" data-action="delete-expense">Kosten löschen</button>' : ''}
     </form>`, () => {
     const form = document.getElementById('expense-form');
+    // Neue Ausgabe: Aufteilung folgt der Kategorie, bis man sie selbst ändert.
+    let splitTouched = !!expense;
+    form.addEventListener('change', (ev) => {
+      if (ev.target.name === 'split') splitTouched = true;
+      if (ev.target.name === 'category' && !splitTouched) {
+        const mode = CATEGORY_SPLIT[form.category.value] ?? 'km';
+        form.querySelector(`input[name=split][value=${mode}]`).checked = true;
+        update();
+      }
+    });
     const update = () => {
+      const mode = form.split.value;
+      document.getElementById('e-split-person').hidden = mode !== 'person';
       const cents = parseAmountCents(form.amount.value);
+      const preview = { paidById: form.paidBy.value, amountCents: cents ?? 0, split: mode, splitPersonId: form.splitPerson.value };
+      const lines = computeSplit({ ...state, expenses: [preview], payments: [] });
+      const explain = {
+        km: `Nach Anteil der gefahrenen km (aktuell ${lines.map((l) => `${esc(l.person.name)} ${pct(l.kmShare)}`).join(' · ')}).`,
+        equal: 'Jeder trägt die Hälfte.',
+        person: `${esc(personById(form.splitPerson.value)?.name ?? '')} trägt den Betrag allein.`,
+      }[mode];
+      document.getElementById('e-split-hint').innerHTML = explain
+        + (cents ? `<br>Anteile: ${lines.map((l) => `${esc(l.person.name)} <b>${euro(l.costShare)}</b>`).join(' · ')}` : '');
       document.getElementById('save-btn').disabled = cents === null;
       document.getElementById('e-hint').textContent = '';
       if (form.amount.value.trim() && cents === null) {
@@ -727,7 +777,11 @@ document.addEventListener('submit', (e) => {
     const amountCents = parseAmountCents(form.amount.value);
     const paidById = form.paidBy.value;
     if (amountCents === null || !paidById) return;
-    const data = { date: form.date.value || today(), amountCents, paidById, category: form.category.value, note: form.note.value.trim() };
+    const split = form.split.value;
+    const data = {
+      date: form.date.value || today(), amountCents, paidById, category: form.category.value, note: form.note.value.trim(),
+      split, splitPersonId: split === 'person' ? form.splitPerson.value : null,
+    };
     remember('fahrtenbuch.lastPayer', paidById);
     closeSheet();
     upsert('expenses', { id: form.dataset.id || uid(), ...data });
@@ -868,12 +922,12 @@ document.addEventListener('change', (e) => {
 function buildCsv() {
   const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
   const money = (c) => (c / 100).toFixed(2).replace('.', ',');
-  const rows = ['Typ;Datum;Person;Start-km;End-km;km;Betrag;Kategorie;Notiz'];
+  const rows = ['Typ;Datum;Person;Start-km;End-km;km;Betrag;Kategorie;Notiz;Aufteilung'];
   for (const t of [...state.trips].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)) {
     rows.push(['Fahrt', t.date, q(tripDriverName(t)), t.start, t.end, distance(t), '', '', q(t.note)].join(';'));
   }
   for (const x of [...state.expenses].sort((a, b) => a.date.localeCompare(b.date))) {
-    rows.push(['Kosten', x.date, q(personById(x.paidById)?.name), '', '', '', money(x.amountCents), q(category(x.category)[2]), q(x.note)].join(';'));
+    rows.push(['Kosten', x.date, q(personById(x.paidById)?.name), '', '', '', money(x.amountCents), q(category(x.category)[2]), q(x.note), q(splitLabel(x))].join(';'));
   }
   for (const p of [...state.payments].sort((a, b) => a.date.localeCompare(b.date))) {
     rows.push(['Ausgleich', p.date, q(`${personById(p.fromId)?.name ?? ''} → ${personById(p.toId)?.name ?? ''}`), '', '', '', money(p.amountCents), '', ''].join(';'));
