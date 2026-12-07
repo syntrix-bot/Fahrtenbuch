@@ -20,6 +20,8 @@ Anteil einer Person  = Summe ihrer Anteile an allen Ausgaben:
 Saldo                = selbst bezahlt − Anteil + geleistete Ausgleichszahlungen − erhaltene
 ```
 
+**Abrechnungszeiträume:** Jeder Ausgleich („Bezahlt“) schließt einen Zeitraum ab. Danach beginnt die Rechnung wieder bei 0: Neue Kosten werden nur nach den km verteilt, die *seit dem letzten Ausgleich* gefahren wurden. Ändert man nachträglich etwas in einem abgeschlossenen Zeitraum, erscheint die Differenz als „Übertrag“.
+
 Ein positiver Saldo heißt, man bekommt Geld zurück. Ein negativer Saldo heißt, man muss zahlen. Solange noch niemand gefahren ist, werden die Kosten 50/50 geteilt.
 
 ## Web-App (ohne Mac) – `docs/`

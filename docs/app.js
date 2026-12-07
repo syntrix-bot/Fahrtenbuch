@@ -1,4 +1,4 @@
-import { computeSplit, settle, splitMode, parseAmountCents, parseOdometer } from './split.js';
+import { computeSplit, settle, splitMode, expenseShares, currentPeriodStart, itemTime, parseAmountCents, parseOdometer } from './split.js';
 import * as sync from './sync.js';
 import { APP_VERSION } from './version.js';
 
@@ -326,9 +326,14 @@ function renderSyncSection() {
 function renderOverview() {
   const lines = computeSplit(state);
   const transfers = settle(lines);
-  const totalKm = state.trips.reduce((s, t) => s + distance(t), 0);
-  const totalCost = state.expenses.reduce((s, e) => s + e.amountCents, 0);
+  const allKm = state.trips.reduce((s, t) => s + distance(t), 0);
+  const allCost = state.expenses.reduce((s, e) => s + e.amountCents, 0);
   const odo = lastOdometer(null);
+  const periodKm = lines.reduce((s, l) => s + l.km, 0);
+  const periodCost = lines.reduce((s, l) => s + l.paid, 0);
+  const since = currentPeriodStart(state);
+  const sinceLabel = since === null ? 'Seit Beginn'
+    : `Seit dem letzten Ausgleich am ${new Date(since).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })}`;
 
   const kmRows = lines.map((l) => `
     <div class="row"><div class="grow">
@@ -349,7 +354,7 @@ function renderOverview() {
         <div style="margin-bottom:4px">${badge(l.person)}</div>
         <div class="kv"><span>Anteil an Kosten</span><span>${euro(l.costShare)}</span></div>
         <div class="kv"><span>Selbst bezahlt</span><span>${euro(l.paid)}</span></div>
-        ${l.sent || l.received ? `<div class="kv"><span>Ausgleich gezahlt / erhalten</span><span>${euro(l.sent)} / ${euro(l.received)}</span></div>` : ''}
+        ${Math.abs(l.carry) >= 0.5 ? `<div class="kv"><span>Übertrag aus früheren Abrechnungen</span><span>${l.carry > 0 ? '+' : '−'}${euro(Math.abs(l.carry))}</span></div>` : ''}
         <div class="kv"><span>Saldo</span>${saldo}</div>
       </div></div>`;
   }).join('');
@@ -366,12 +371,13 @@ function renderOverview() {
       </div>`).join('');
 
   return `
-    <div class="section"><div class="card stats">
-      <div class="stat"><b>${odo === null ? '–' : km(odo)}</b><span>Kilometerstand</span></div>
-      <div class="stat"><b>${km(totalKm)}</b><span>Gefahren</span></div>
-      <div class="stat"><b>${euro(totalCost)}</b><span>Kosten gesamt</span></div>
-      <div class="stat"><b>${totalKm > 0 ? euro(totalCost / totalKm) : '–'}</b><span>Kosten pro km</span></div>
-    </div></div>
+    <div class="section">
+      <div class="section-head">${sinceLabel}</div>
+      <div class="card stats">
+        <div class="stat"><b>${km(periodKm)}</b><span>Gefahren</span></div>
+        <div class="stat"><b>${euro(periodCost)}</b><span>Kosten</span></div>
+      </div>
+    </div>
 
     <div class="section">
       <div class="section-head">Wer ist wie viel gefahren?</div>
@@ -382,12 +388,22 @@ function renderOverview() {
     <div class="section">
       <div class="section-head">Kosten</div>
       <div class="card">${costRows}</div>
-      <div class="section-foot">Kosten werden nach gefahrenen km verteilt – außer ihr habt bei einer Ausgabe „50/50“ oder „Eine Person“ gewählt.</div>
+      <div class="section-foot">Kosten werden nach den km seit dem letzten Ausgleich verteilt – außer ihr habt bei einer Ausgabe „50/50“ oder „Eine Person“ gewählt. Nach jedem Ausgleich beginnt die Rechnung neu.</div>
     </div>
 
     <div class="section">
       <div class="section-head">Ausgleich</div>
       <div class="card">${transferRows}</div>
+    </div>
+
+    <div class="section">
+      <div class="section-head">Auto insgesamt</div>
+      <div class="card stats">
+        <div class="stat"><b>${odo === null ? '–' : km(odo)}</b><span>Kilometerstand</span></div>
+        <div class="stat"><b>${km(allKm)}</b><span>Gefahren</span></div>
+        <div class="stat"><b>${euro(allCost)}</b><span>Kosten</span></div>
+        <div class="stat"><b>${allKm > 0 ? euro(allCost / allKm) : '–'}</b><span>Kosten pro km</span></div>
+      </div>
     </div>`;
 }
 
@@ -708,15 +724,18 @@ function openExpenseSheet(expense) {
       const mode = form.split.value;
       document.getElementById('e-split-person').hidden = mode !== 'person';
       const cents = parseAmountCents(form.amount.value);
-      const preview = { paidById: form.paidBy.value, amountCents: cents ?? 0, split: mode, splitPersonId: form.splitPerson.value };
-      const lines = computeSplit({ ...state, expenses: [preview], payments: [] });
+      const createdAt = expense ? itemTime(expense) : Date.now();
+      const preview = { createdAt, paidById: form.paidBy.value, amountCents: cents ?? 0, split: mode, splitPersonId: form.splitPerson.value };
+      const shares = expenseShares(state, preview);
+      const kmShares = expenseShares(state, { createdAt, amountCents: 1, split: 'km' });
+      const sinceText = expense ? 'im Zeitraum dieser Ausgabe' : 'seit dem letzten Ausgleich';
       const explain = {
-        km: `Nach Anteil der gefahrenen km (aktuell ${lines.map((l) => `${esc(l.person.name)} ${pct(l.kmShare)}`).join(' · ')}).`,
+        km: `Nach Anteil der gefahrenen km ${sinceText} (${state.people.map((p) => `${esc(p.name)} ${pct(kmShares[p.id])}`).join(' · ')}).`,
         equal: 'Jeder trägt die Hälfte.',
         person: `${esc(personById(form.splitPerson.value)?.name ?? '')} trägt den Betrag allein.`,
       }[mode];
       document.getElementById('e-split-hint').innerHTML = explain
-        + (cents ? `<br>Anteile: ${lines.map((l) => `${esc(l.person.name)} <b>${euro(l.costShare)}</b>`).join(' · ')}` : '');
+        + (cents ? `<br>Anteile: ${state.people.map((p) => `${esc(p.name)} <b>${euro(shares[p.id])}</b>`).join(' · ')}` : '');
       document.getElementById('save-btn').disabled = cents === null;
       document.getElementById('e-hint').textContent = '';
       if (form.amount.value.trim() && cents === null) {
@@ -771,7 +790,8 @@ document.addEventListener('submit', (e) => {
     const data = { date: form.date.value || today(), start, end, driverId: shared ? null : driverId, shared, note: form.note.value.trim() };
     if (!shared) remember('fahrtenbuch.lastDriver', driverId);
     closeSheet();
-    upsert('trips', { id: form.dataset.id || uid(), ...data });
+    const existing = state.trips.find((t) => t.id === form.dataset.id);
+    upsert('trips', { id: existing?.id ?? uid(), createdAt: existing ? itemTime(existing) : Date.now(), ...data });
     return;
   }
 
@@ -786,7 +806,8 @@ document.addEventListener('submit', (e) => {
     };
     remember('fahrtenbuch.lastPayer', paidById);
     closeSheet();
-    upsert('expenses', { id: form.dataset.id || uid(), ...data });
+    const existing = state.expenses.find((x) => x.id === form.dataset.id);
+    upsert('expenses', { id: existing?.id ?? uid(), createdAt: existing ? itemTime(existing) : Date.now(), ...data });
   }
 });
 
@@ -860,7 +881,7 @@ document.addEventListener('click', (e) => {
       const to = personById(el.dataset.to);
       const amountCents = Number(el.dataset.amount);
       if (from && to && confirm(`${from.name} hat ${to.name} ${euro(amountCents)} gezahlt?`)) {
-        upsert('payments', { id: uid(), date: today(), amountCents, fromId: from.id, toId: to.id });
+        upsert('payments', { id: uid(), date: today(), cutoff: Date.now(), amountCents, fromId: from.id, toId: to.id });
       }
       break;
     }
