@@ -1,102 +1,122 @@
 // Reine Rechenlogik für die Kostenaufteilung. Alle Beträge in Cent.
 //
-// Abrechnungszeiträume: Jede Ausgleichszahlung schließt einen Zeitraum ab. Fahrten und Kosten
-// gehören zu dem Zeitraum, in dem sie eingetragen wurden (createdAt). Innerhalb eines Zeitraums
-// werden die Kosten nach den km DIESES Zeitraums verteilt – nach einem Ausgleich beginnt also
-// alles wieder bei 0. Sollte ein abgeschlossener Zeitraum später nicht mehr exakt aufgehen
-// (z. B. weil eine alte Fahrt nachträglich geändert wurde), wird der Rest als Übertrag mitgenommen.
-//
 // Aufteilungsart je Ausgabe:
-//   'km'     – nach Anteil der gefahrenen Kilometer im Zeitraum (Standard, auch für alte Einträge)
+//   'km'     – nach gefahrenen Kilometern (Standard, auch für alte Einträge ohne Angabe)
 //   'equal'  – zu gleichen Teilen (bei zwei Personen 50/50)
 //   'person' – trägt eine Person allein (splitPersonId)
+//
+// Welche Kilometer zählen bei 'km'?
+//   Tanken:       "Tank zu Tank" – die km seit der vorherigen Tankfüllung bis zu dieser.
+//                 Zuordnung über das Datum. Am selben Tag zählt eine Fahrt noch zu dieser Füllung,
+//                 außer sie wurde nach dem Tanken eingetragen.
+//   Andere Kosten: alle km, die bis zum Datum der Ausgabe gefahren wurden.
+// Gibt es im jeweiligen Abschnitt keine km, wird nach allen bisherigen km bzw. 50/50 geteilt.
+//
+// Ausgleichszahlungen sind reine Überweisungen und ändern keine Anteile – es ist also egal,
+// wann ihr ausgleicht.
 
-function dayStart(iso) {
-  const [y, m, d] = String(iso).split('-').map(Number);
-  return new Date(y, m - 1, d).getTime() || 0;
-}
+const isFuel = (e) => e.category === 'tanken' && splitMode(e) === 'km';
+const byDate = (a, b) => a.date.localeCompare(b.date)
+  || (a.createdAt ?? 0) - (b.createdAt ?? 0) || String(a.id ?? '').localeCompare(String(b.id ?? ''));
 
-/** Wann ein Eintrag erfasst wurde. Alte Einträge ohne Zeitstempel: Beginn ihres Datums. */
-export const itemTime = (item) => item.createdAt ?? dayStart(item.date);
-
-/** Zeitpunkt, an dem ein Ausgleich den Zeitraum abschließt. Alte Zahlungen: Ende ihres Datums. */
-export const paymentCutoff = (pay) => pay.cutoff ?? dayStart(pay.date) + 86_400_000 - 1;
-
-function periods(state) {
-  const { people, trips, expenses, payments } = state;
-  const ids = people.map((p) => p.id);
-  const zero = () => Object.fromEntries(ids.map((id) => [id, 0]));
-  const cutoffs = [...new Set(payments.map(paymentCutoff))].sort((a, b) => a - b);
-  const indexOf = (item) => {
-    const t = itemTime(item);
-    let i = 0;
-    while (i < cutoffs.length && t > cutoffs[i]) i++;
-    return i;
-  };
-  const list = Array.from({ length: cutoffs.length + 1 }, (_, i) => ({
-    start: i > 0 ? cutoffs[i - 1] : null,
-    km: zero(), sharedKm: zero(), paid: zero(), costShare: zero(), kmShare: {}, expenses: [],
-  }));
-
+function kmOf(trips, ids) {
+  const km = Object.fromEntries(ids.map((id) => [id, 0]));
+  const sharedKm = Object.fromEntries(ids.map((id) => [id, 0]));
   for (const t of trips) {
-    const per = list[indexOf(t)];
     const dist = Math.max(0, t.end - t.start);
     if (t.shared) {
       // Gemeinsame Fahrt: Kilometer werden gleichmäßig auf alle verteilt.
-      for (const id of ids) { per.km[id] += dist / ids.length; per.sharedKm[id] += dist / ids.length; }
-    } else if (t.driverId in per.km) {
-      per.km[t.driverId] += dist;
+      for (const id of ids) { km[id] += dist / ids.length; sharedKm[id] += dist / ids.length; }
+    } else if (t.driverId in km) {
+      km[t.driverId] += dist;
     }
   }
+  return { km, sharedKm };
+}
+
+/** Anteile 0…1 aus km; null, wenn keine km. */
+function fractions(km, ids) {
+  const total = ids.reduce((s, id) => s + km[id], 0);
+  return total > 0 ? Object.fromEntries(ids.map((id) => [id, km[id] / total])) : null;
+}
+
+/**
+ * Ordnet jede Ausgabe ihren Anteilen zu.
+ * Ergebnis: Map(Ausgabe → { shares: {personId: Cent}, basis: {personId: km} | null, from, to }),
+ * dazu die Fahrten nach der letzten Tankfüllung (noch nicht verrechnet).
+ */
+export function allocate(state) {
+  const { people, trips, expenses } = state;
+  const ids = people.map((p) => p.id);
+  const equal = Object.fromEntries(ids.map((id) => [id, 1 / ids.length]));
+  const result = new Map();
+  if (ids.length === 0) return { result, pendingTrips: [] };
+
+  const sortedTrips = [...trips].sort(byDate);
+  const tripsUntil = (date) => sortedTrips.filter((t) => t.date <= date);
+
+  // Tank zu Tank: jede Fahrt gehört zur ersten Tankfüllung am selben Tag oder danach.
+  const fuels = expenses.filter((e) => isFuel(e) && ids.includes(e.paidById)).sort(byDate);
+  const buckets = fuels.map(() => []);
+  const pendingTrips = [];
+  // Gleicher Tag: zählt zur Füllung, außer die Fahrt wurde erst nach dem Tanken eingetragen.
+  const before = (t, f) => t.date < f.date
+    || (t.date === f.date && !(t.createdAt && f.createdAt && t.createdAt > f.createdAt));
+  for (const t of sortedTrips) {
+    const i = fuels.findIndex((f) => before(t, f));
+    if (i === -1) pendingTrips.push(t); else buckets[i].push(t);
+  }
+
+  const share = (e, frac) => Object.fromEntries(ids.map((id) => [id, e.amountCents * frac[id]]));
+
+  fuels.forEach((f, i) => {
+    const { km } = kmOf(buckets[i], ids);
+    const frac = fractions(km, ids) ?? fractions(kmOf(tripsUntil(f.date), ids).km, ids) ?? equal;
+    result.set(f, {
+      shares: share(f, frac), basis: km,
+      from: i > 0 ? fuels[i - 1].date : null, to: f.date, trips: buckets[i],
+    });
+  });
+
   for (const e of expenses) {
-    if (!ids.includes(e.paidById)) continue; // nur Kosten mit bekanntem Zahler
-    const per = list[indexOf(e)];
-    per.paid[e.paidById] += e.amountCents;
-    per.expenses.push(e);
-  }
-  for (const per of list) {
-    const totalKm = ids.reduce((s, id) => s + per.km[id], 0);
-    // Ohne gefahrene km im Zeitraum wird gleichmäßig aufgeteilt.
-    for (const id of ids) per.kmShare[id] = totalKm > 0 ? per.km[id] / totalKm : 1 / ids.length;
-    for (const e of per.expenses) {
-      const shares = sharesFor(e, ids, per.kmShare);
-      for (const id of ids) per.costShare[id] += shares[id];
+    if (result.has(e) || !ids.includes(e.paidById)) continue;
+    const mode = splitMode(e);
+    if (mode === 'person' && ids.includes(e.splitPersonId)) {
+      result.set(e, { shares: Object.fromEntries(ids.map((id) => [id, id === e.splitPersonId ? e.amountCents : 0])), basis: null });
+    } else if (mode === 'equal' || mode === 'person') {
+      result.set(e, { shares: share(e, equal), basis: null });
+    } else {
+      const { km } = kmOf(tripsUntil(e.date), ids);
+      result.set(e, { shares: share(e, fractions(km, ids) ?? equal), basis: km, from: null, to: e.date });
     }
   }
-  return { list, indexOf };
+  return { result, pendingTrips };
 }
 
-function sharesFor(expense, ids, kmShare) {
-  const out = Object.fromEntries(ids.map((id) => [id, 0]));
-  const split = splitMode(expense);
-  if (split === 'person' && expense.splitPersonId in out) out[expense.splitPersonId] = expense.amountCents;
-  else if (split === 'equal') for (const id of ids) out[id] = expense.amountCents / ids.length;
-  else for (const id of ids) out[id] = expense.amountCents * kmShare[id];
-  return out;
-}
-
-/** Wer wie viel von einer (auch noch nicht gespeicherten) Ausgabe trägt – im Zeitraum dieser Ausgabe. */
+/** Wer wie viel von einer (auch noch nicht gespeicherten) Ausgabe trägt. */
 export function expenseShares(state, expense) {
-  if (state.people.length === 0) return {};
-  const { list, indexOf } = periods(state);
-  const per = list[indexOf(expense)];
-  return sharesFor(expense, state.people.map((p) => p.id), per.kmShare);
-}
-
-/** Beginn des aktuellen Abrechnungszeitraums (Zeitpunkt des letzten Ausgleichs) oder null. */
-export function currentPeriodStart(state) {
-  const cutoffs = state.payments.map(paymentCutoff);
-  return cutoffs.length ? Math.max(...cutoffs) : null;
+  if (state.people.length === 0) return { shares: {}, basis: null };
+  const expenses = state.expenses.filter((e) => !expense.id || e.id !== expense.id).concat([expense]);
+  return allocate({ ...state, expenses }).result.get(expense) ?? { shares: {}, basis: null };
 }
 
 export function computeSplit(state) {
-  const { people, payments } = state;
+  const { people, trips, expenses, payments } = state;
   if (people.length === 0) return [];
-  const { list } = periods(state);
-  const cur = list[list.length - 1];
+  const ids = people.map((p) => p.id);
+  const { result, pendingTrips } = allocate(state);
 
-  const sent = {}, received = {};
-  for (const p of people) { sent[p.id] = 0; received[p.id] = 0; }
+  const costShare = Object.fromEntries(ids.map((id) => [id, 0]));
+  const paid = Object.fromEntries(ids.map((id) => [id, 0]));
+  for (const e of expenses) {
+    const a = result.get(e);
+    if (!a) continue;
+    paid[e.paidById] += e.amountCents;
+    for (const id of ids) costShare[id] += a.shares[id];
+  }
+
+  const sent = Object.fromEntries(ids.map((id) => [id, 0]));
+  const received = Object.fromEntries(ids.map((id) => [id, 0]));
   for (const pay of payments) {
     if (pay.fromId in sent && pay.toId in received) {
       sent[pay.fromId] += pay.amountCents;
@@ -104,23 +124,29 @@ export function computeSplit(state) {
     }
   }
 
-  return people.map((p) => {
-    // Was aus abgeschlossenen Zeiträumen noch offen ist (normalerweise 0).
-    const carry = list.slice(0, -1).reduce((s, per) => s + per.paid[p.id] - per.costShare[p.id], 0)
-      + sent[p.id] - received[p.id];
-    return {
-      person: p,
-      // Alles Folgende bezieht sich auf den aktuellen Zeitraum seit dem letzten Ausgleich:
-      km: cur.km[p.id],
-      sharedKm: cur.sharedKm[p.id],
-      kmShare: cur.kmShare[p.id],
-      costShare: cur.costShare[p.id],
-      paid: cur.paid[p.id],
-      carry,
-      // Positiv: bekommt Geld. Negativ: muss zahlen.
-      balance: cur.paid[p.id] - cur.costShare[p.id] + carry,
-    };
-  });
+  const all = kmOf(trips, ids);
+  const kmShare = fractions(all.km, ids) ?? Object.fromEntries(ids.map((id) => [id, 1 / ids.length]));
+  const pending = kmOf(pendingTrips, ids).km;
+
+  return people.map((p) => ({
+    person: p,
+    km: all.km[p.id],
+    sharedKm: all.sharedKm[p.id],
+    kmShare: kmShare[p.id],
+    pendingKm: pending[p.id],
+    costShare: costShare[p.id],
+    paid: paid[p.id],
+    sent: sent[p.id],
+    received: received[p.id],
+    // Positiv: bekommt Geld. Negativ: muss zahlen.
+    balance: paid[p.id] + sent[p.id] - received[p.id] - costShare[p.id],
+  }));
+}
+
+/** Datum der letzten Tankfüllung (nach km verteilt) oder null. */
+export function lastFuelDate(state) {
+  const dates = state.expenses.filter(isFuel).map((e) => e.date).sort();
+  return dates.length ? dates[dates.length - 1] : null;
 }
 
 /** Aufteilungsart einer Ausgabe; alte Einträge ohne Angabe werden nach km verteilt. */

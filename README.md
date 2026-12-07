@@ -12,17 +12,22 @@ Eine App für zwei Personen, die sich ein Auto teilen. Ihr tragt eure Fahrten (p
 
 ## So wird gerechnet
 
+Jede Ausgabe wird nach ihrer Aufteilungsart verteilt:
+
+| Aufteilung | Wer trägt was |
+|---|---|
+| **nach km – Tanken** | „Tank zu Tank“: nach den km, die seit der vorherigen Tankfüllung gefahren wurden. Fahrten am selben Tag zählen noch zur Füllung, außer sie wurden erst nach dem Tanken eingetragen. |
+| **nach km – andere Kosten** (Werkstatt, Reifen …) | nach allen km, die bis zum Datum der Ausgabe gefahren wurden |
+| **50/50** | jeder die Hälfte |
+| **eine Person** | diese Person allein |
+
+Gemeinsame Fahrten zählen für jeden zur Hälfte. Km seit der letzten Tankfüllung werden mit der nächsten Füllung verrechnet.
+
 ```
-Anteil einer Person  = Summe ihrer Anteile an allen Ausgaben:
-                         „nach km“     → Betrag × (eigene km / alle km)
-                         „50/50“       → Betrag / 2
-                         „eine Person“ → ganzer Betrag bei dieser Person
-Saldo                = selbst bezahlt − Anteil + geleistete Ausgleichszahlungen − erhaltene
+Saldo = selbst bezahlt − eigener Anteil + geleistete Ausgleichszahlungen − erhaltene
 ```
 
-**Abrechnungszeiträume:** Jeder Ausgleich („Bezahlt“) schließt einen Zeitraum ab. Danach beginnt die Rechnung wieder bei 0: Neue Kosten werden nur nach den km verteilt, die *seit dem letzten Ausgleich* gefahren wurden. Ändert man nachträglich etwas in einem abgeschlossenen Zeitraum, erscheint die Differenz als „Übertrag“.
-
-Ein positiver Saldo heißt, man bekommt Geld zurück. Ein negativer Saldo heißt, man muss zahlen. Solange noch niemand gefahren ist, werden die Kosten 50/50 geteilt.
+Ausgleichszahlungen („Bezahlt“) sind reine Überweisungen und ändern keine Anteile – es ist egal, wann ihr ausgleicht. Ein positiver Saldo heißt, man bekommt Geld zurück. Ein negativer Saldo heißt, man muss zahlen.
 
 ## Web-App (ohne Mac) – `docs/`
 
