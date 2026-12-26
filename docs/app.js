@@ -1002,11 +1002,16 @@ async function checkForUpdate() {
   try {
     const { APP_VERSION: latest } = await import(`./version.js?check=${Date.now()}`);
     if (!latest || latest === APP_VERSION) return;
-    let alreadyTried = false;
-    try { alreadyTried = sessionStorage.getItem('fahrtenbuch.reloadedFor') === latest; } catch {}
-    if (alreadyTried) return; // nicht in einer Schleife neu laden, falls noch Altes im Cache liegt
+    // Nicht endlos neu laden, falls irgendwo noch die alte Version zwischengespeichert ist:
+    // höchstens 3 Versuche pro Version, mit mindestens 20 Sekunden Abstand.
+    let tries = { v: latest, n: 0, t: 0 };
+    try {
+      const saved = JSON.parse(localStorage.getItem('fahrtenbuch.updateTries') || 'null');
+      if (saved && saved.v === latest) tries = saved;
+    } catch {}
+    if (tries.n >= 3 || Date.now() - tries.t < 20000) return;
     if (!sheet.hidden) return; // kein offenes Formular verwerfen – beim nächsten Mal
-    try { sessionStorage.setItem('fahrtenbuch.reloadedFor', latest); } catch {}
+    try { localStorage.setItem('fahrtenbuch.updateTries', JSON.stringify({ v: latest, n: tries.n + 1, t: Date.now() })); } catch {}
     await navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
     location.reload();
   } catch (err) {
