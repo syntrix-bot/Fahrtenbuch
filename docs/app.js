@@ -367,23 +367,50 @@ function renderOverview() {
         <button class="btn" data-action="mark-paid" data-from="${t.from.id}" data-to="${t.to.id}" data-amount="${t.amountCents}">Bezahlt</button>
       </div>`).join('');
 
-  const pendingSection = pendingKm > 0 ? `
-    <div class="section">
-      <div class="section-head">${lastFuel ? `Seit dem letzten Tanken (${fmtDay(lastFuel)})` : 'Noch nicht getankt'}</div>
-      <div class="card">${lines.map((l) => {
-        const share = l.pendingKm / pendingKm;
-        return `
+  // Balken mit km und Prozent je Person (für "seit dem letzten Tanken" und "letzte Tankfüllung")
+  const shareRows = (kmById, extra = () => '') => {
+    const total = state.people.reduce((sum, p) => sum + (kmById[p.id] || 0), 0);
+    return state.people.map((p) => {
+      const k = kmById[p.id] || 0;
+      const share = total > 0 ? k / total : 0;
+      return `
         <div class="row"><div class="grow">
           <div style="display:flex;justify-content:space-between">
-            <span>${badge(l.person)}</span>
-            <span class="num">${km(l.pendingKm)} <span class="muted">· ${pct(share)}</span></span>
+            <span>${badge(p)}</span>
+            <span class="num">${km(k)} <span class="muted">· ${pct(share)}</span></span>
           </div>
-          <div class="bar"><div style="width:${(share * 100).toFixed(1)}%;background:${colorOf(l.person)}"></div></div>
+          <div class="bar"><div style="width:${(share * 100).toFixed(1)}%;background:${colorOf(p)}"></div></div>
+          ${extra(p)}
         </div></div>`;
-      }).join('')}
+    }).join('');
+  };
+
+  const pendingSection = state.trips.length === 0 ? '' : `
+    <div class="section">
+      <div class="section-head">${lastFuel ? `Seit dem letzten Tanken (${fmtDay(lastFuel)})` : 'Noch nicht getankt'}</div>
+      <div class="card">${pendingKm > 0
+        ? shareRows(Object.fromEntries(lines.map((l) => [l.person.id, l.pendingKm])))
+        : '<div class="row muted">Seitdem noch keine Fahrten eingetragen.</div>'}
       </div>
-      <div class="section-foot">Diese ${km(pendingKm)} werden mit der nächsten Tankfüllung verrechnet.</div>
-    </div>` : '';
+      ${pendingKm > 0 ? `<div class="section-foot">Diese ${km(pendingKm)} werden mit der nächsten Tankfüllung verrechnet – so würde sie gerade aufgeteilt.</div>` : ''}
+    </div>`;
+
+  // Letzte Tankfüllung: nach welchen km sie aufgeteilt wurde
+  const fuelEntries = [...allocate(state).result.entries()].filter(([, a]) => a.trips);
+  const lastFill = fuelEntries[fuelEntries.length - 1];
+  let lastFillSection = '';
+  if (lastFill) {
+    const [fe, a] = lastFill;
+    const basisKm = state.people.reduce((sum, p) => sum + (a.basis?.[p.id] || 0), 0);
+    lastFillSection = `
+    <div class="section">
+      <div class="section-head">Letzte Tankfüllung (${fmtDay(fe.date)} · ${euro(fe.amountCents)})</div>
+      <div class="card">${shareRows(a.basis || {}, (p) => `<div class="sub" style="margin-top:4px">trägt ${euro(a.shares[p.id] || 0)}</div>`)}</div>
+      <div class="section-foot">${basisKm > 0
+        ? `Aufgeteilt nach den ${km(basisKm)}${a.from ? ` zwischen dem Tanken am ${fmtDay(a.from)} und dieser Füllung` : ' bis zu dieser Füllung'}.`
+        : 'Davor waren keine Fahrten eingetragen – deshalb nach allen bisherigen km bzw. 50/50 aufgeteilt.'}</div>
+    </div>`;
+  }
 
   return `
     <div class="section">
@@ -398,6 +425,8 @@ function renderOverview() {
     </div>
 
     ${pendingSection}
+
+    ${lastFillSection}
 
     <div class="section">
       <div class="section-head">Gefahrene Kilometer insgesamt</div>
