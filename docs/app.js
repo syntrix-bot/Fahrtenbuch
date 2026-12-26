@@ -370,8 +370,17 @@ function renderOverview() {
   const pendingSection = pendingKm > 0 ? `
     <div class="section">
       <div class="section-head">${lastFuel ? `Seit dem letzten Tanken (${fmtDay(lastFuel)})` : 'Noch nicht getankt'}</div>
-      <div class="card">${lines.map((l) => `
-        <div class="row"><span class="grow">${badge(l.person)}</span><span class="value">${km(l.pendingKm)}</span></div>`).join('')}
+      <div class="card">${lines.map((l) => {
+        const share = l.pendingKm / pendingKm;
+        return `
+        <div class="row"><div class="grow">
+          <div style="display:flex;justify-content:space-between">
+            <span>${badge(l.person)}</span>
+            <span class="num">${km(l.pendingKm)} <span class="muted">· ${pct(share)}</span></span>
+          </div>
+          <div class="bar"><div style="width:${(share * 100).toFixed(1)}%;background:${colorOf(l.person)}"></div></div>
+        </div></div>`;
+      }).join('')}
       </div>
       <div class="section-foot">Diese ${km(pendingKm)} werden mit der nächsten Tankfüllung verrechnet.</div>
     </div>` : '';
